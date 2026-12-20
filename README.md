@@ -4,6 +4,8 @@ sloppy is a CLI and tool that aims to standardize everytime you ask a clanker to
 
 It forces your agent to format what its doing a certain way so that you may install/uninstall/run easily without having to over-rely on them. It also makes the process reproducible because your changes are versioned and backed in git.
 
+<img width="944" height="656" alt="image" src="https://github.com/user-attachments/assets/fee61511-a0b2-421e-a449-9264a977fd87" />
+
 ## For your agent
 
 Use this prompt:
