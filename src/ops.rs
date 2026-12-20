@@ -616,7 +616,9 @@ pub fn readme_with_table(root: &Path, entries: &[Entry]) -> Result<String> {
     if end < start {
         bail!("README.md markers are out of order");
     }
-    Ok(format!("{}\n{}\n{}", &text[..start + TABLE_START.len()], readme_table(entries), &text[end..]))
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let table = readme_table(entries).replace('\n', eol);
+    Ok(format!("{}{eol}{table}{eol}{}", &text[..start + TABLE_START.len()], &text[end..]))
 }
 
 pub fn check(root: &Path) -> Result<Vec<String>> {
