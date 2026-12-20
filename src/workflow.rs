@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -62,10 +61,9 @@ pub fn new(root: &Path, name: &str, kind: &str, summary: &str, tags: &[String], 
     if dir.exists() {
         bail!("{} already exists", tilde(&dir));
     }
-    let mut manifest = format!("summary = {}\nkind = {}\n", quoted(summary), quoted(kind));
-    if !platforms.is_empty() {
-        manifest.push_str(&format!("platforms = {}\n", list(platforms)));
-    }
+    let here = [manifest::platform().to_string()];
+    let platforms = if platforms.is_empty() { &here[..] } else { platforms };
+    let mut manifest = format!("summary = {}\nkind = {}\nplatforms = {}\n", quoted(summary), quoted(kind), list(platforms));
     if !tags.is_empty() {
         manifest.push_str(&format!("tags = {}\n", list(tags)));
     }
@@ -237,7 +235,7 @@ pub fn install_hooks(root: &Path) -> Result<()> {
     for name in HOOK_NAMES {
         let path = dir.join(name);
         fs::write(&path, HOOK)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        crate::sys::set_mode(&path, 0o755)?;
     }
     git(Some(root), &["config", "core.hooksPath", HOOKS_DIR])?;
     Ok(())

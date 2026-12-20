@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +10,7 @@ use regex::Regex;
 
 use crate::manifest::{self, Entry, FileSpec, KINDS, PLATFORMS, load_secret_store, tilde};
 use crate::source::Repo;
+use crate::sys;
 
 pub const STATES: [&str; 8] = ["installed", "drift", "partial", "absent", "run-only", "manual", "unavailable", "other-platform"];
 pub const HIDDEN: [&str; 2] = ["unavailable", "other-platform"];
@@ -50,13 +50,16 @@ pub fn unit_enabled(state: &str) -> bool {
 }
 
 pub fn which(cmd: &str) -> bool {
-    if cmd.contains('/') {
+    if cmd.contains('/') || (cfg!(windows) && cmd.contains('\\')) {
         return manifest::expand(cmd).exists();
     }
     let Some(path) = std::env::var_os("PATH") else { return false };
-    std::env::split_paths(&path).any(|dir| {
-        fs::metadata(dir.join(cmd)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    let mut names = vec![cmd.to_string()];
+    if cfg!(windows) && Path::new(cmd).extension().is_none() {
+        let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        names.extend(exts.split(';').filter(|e| !e.is_empty()).map(|e| format!("{cmd}{}", e.to_lowercase())));
+    }
+    std::env::split_paths(&path).any(|dir| names.iter().any(|n| sys::executable(&dir.join(n))))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -146,7 +149,7 @@ fn base_status(entry: &Entry) -> Status {
         return st;
     }
     if let Some(cmd) = &entry.status_cmd {
-        let ok = Command::new("sh").args(["-c", cmd]).current_dir(&entry.dir)
+        let ok = sys::shell(cmd).current_dir(&entry.dir)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .status().is_ok_and(|s| s.success());
         st.state = if ok { "installed" } else { "absent" };
@@ -199,12 +202,9 @@ pub fn say(text: &str) {
     let _ = std::io::stdout().flush();
 }
 
-fn is_root() -> bool {
-    unsafe { libc::geteuid() == 0 }
-}
-
+#[cfg_attr(windows, allow(dead_code))]
 fn run(argv: &[&str], sudo: bool, show: Option<String>) -> Result<()> {
-    let sudo = sudo && !is_root();
+    let sudo = sudo && !sys::is_root();
     let mut full: Vec<&str> = Vec::new();
     if sudo {
         full.push("sudo");
@@ -225,7 +225,7 @@ fn run(argv: &[&str], sudo: bool, show: Option<String>) -> Result<()> {
 
 pub fn sh(command: &str, cwd: &Path) -> Result<()> {
     say(&format!("$ {command}"));
-    let status = Command::new("sh").args(["-c", command]).current_dir(cwd).status()?;
+    let status = sys::shell(command).current_dir(cwd).status()?;
     if !status.success() {
         bail!("failed with exit code {}: {command}", status.code().unwrap_or(-1));
     }
@@ -247,6 +247,37 @@ pub fn confirm(question: &str, interactive: bool) -> bool {
     matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
+#[cfg(windows)]
+fn read_hidden(prompt: &str) -> Result<String> {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+    use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    enable_raw_mode()?;
+    let mut line = String::new();
+    let result = loop {
+        match read() {
+            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Esc => break Err(anyhow!("cancelled")),
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Err(anyhow!("cancelled")),
+                KeyCode::Backspace => {
+                    line.pop();
+                }
+                KeyCode::Char(c) => line.push(c),
+                _ => {}
+            },
+            Ok(Event::Paste(text)) => line.push_str(&text),
+            Ok(_) => {}
+            Err(e) => break Err(e.into()),
+        }
+    };
+    disable_raw_mode()?;
+    println!();
+    result.map(|_| line)
+}
+
+#[cfg(unix)]
 fn read_hidden(prompt: &str) -> Result<String> {
     print!("{prompt}");
     let _ = std::io::stdout().flush();
@@ -329,11 +360,24 @@ fn systemctl(user: bool, args: &[&str]) -> Result<()> {
     run(&argv, !user, None)
 }
 
+#[cfg(unix)]
+fn fs_op(argv: &[&str], sudo: bool, shown: String, _native: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+    run(argv, sudo, Some(shown))
+}
+
+#[cfg(windows)]
+fn fs_op(_argv: &[&str], _sudo: bool, shown: String, native: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+    say(&format!("$ {shown}"));
+    native().map_err(|e| anyhow!("{shown}: {e}"))
+}
+
 fn backup(spec: &FileSpec) -> Result<()> {
-    let target = format!("{}.bak", spec.dest.display());
-    let dest = spec.dest.display().to_string();
-    run(&["mv", "-f", &dest, &target], spec.system(),
-        Some(format!("mv {} {}", tilde(&spec.dest), tilde(Path::new(&target)))))
+    let target = PathBuf::from(format!("{}.bak", spec.dest.display()));
+    let (dest, target_str) = (spec.dest.display().to_string(), target.display().to_string());
+    fs_op(&["mv", "-f", &dest, &target_str], spec.system(), format!("mv {} {}", tilde(&spec.dest), tilde(&target)), || {
+        let _ = fs::remove_file(&target);
+        fs::rename(&spec.dest, &target)
+    })
 }
 
 fn temp_path() -> PathBuf {
@@ -346,34 +390,39 @@ fn put_file(entry: &Entry, spec: &FileSpec, values: &HashMap<String, String>, li
     let dest = spec.dest.display().to_string();
     if let Some(parent) = spec.dest.parent().filter(|p| !p.is_dir()) {
         let parent_str = parent.display().to_string();
-        run(&["mkdir", "-p", &parent_str], sudo, Some(format!("mkdir -p {}", tilde(parent))))?;
+        fs_op(&["mkdir", "-p", &parent_str], sudo, format!("mkdir -p {}", tilde(parent)), || fs::create_dir_all(parent))?;
     }
     if link {
         let src = fs::canonicalize(&spec.src)?.display().to_string();
-        return run(&["ln", "-sfn", &src, &dest], sudo, Some(format!("ln -s {} {}", tilde(&spec.src), tilde(&spec.dest))));
+        return fs_op(&["ln", "-sfn", &src, &dest], sudo, format!("ln -s {} {}", tilde(&spec.src), tilde(&spec.dest)),
+                     || Err(std::io::Error::other("symlinks are not supported here")));
     }
     let src_meta = fs::metadata(&spec.src)?;
-    let mode = spec.mode.unwrap_or(if src_meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 });
+    let mode = spec.mode.unwrap_or(if sys::mode(&src_meta) & 0o111 != 0 { 0o755 } else { 0o644 });
     let data = render(fs::read(&spec.src)?, values)?;
     let tmp = temp_path();
     {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut file = sys::create_private(&tmp)?;
         file.write_all(&data)?;
     }
     let tmp_str = tmp.display().to_string();
     let mode_str = format!("{mode:o}");
     if spec.dest.is_symlink() {
-        run(&["rm", "-f", &dest], sudo, Some(format!("rm -f {}", tilde(&spec.dest))))?;
+        fs_op(&["rm", "-f", &dest], sudo, format!("rm -f {}", tilde(&spec.dest)), || fs::remove_file(&spec.dest))?;
     }
-    let result = run(&["install", "-m", &mode_str, &tmp_str, &dest], sudo,
-                     Some(format!("install -m {mode_str} {}/{} {}", entry.name, spec.rel, tilde(&spec.dest))));
+    let shown = if cfg!(windows) {
+        format!("copy {}/{} {}", entry.name, spec.rel, tilde(&spec.dest))
+    } else {
+        format!("install -m {mode_str} {}/{} {}", entry.name, spec.rel, tilde(&spec.dest))
+    };
+    let result = fs_op(&["install", "-m", &mode_str, &tmp_str, &dest], sudo, shown, || fs::copy(&tmp, &spec.dest).map(|_| ()));
     let _ = fs::remove_file(&tmp);
     result
 }
 
 fn remove_file(spec: &FileSpec) -> Result<()> {
     let dest = spec.dest.display().to_string();
-    run(&["rm", "-f", &dest], spec.system(), Some(format!("rm -f {}", tilde(&spec.dest))))?;
+    fs_op(&["rm", "-f", &dest], spec.system(), format!("rm -f {}", tilde(&spec.dest)), || fs::remove_file(&spec.dest))?;
     if let Some(parent) = spec.dest.parent() {
         let empty = fs::read_dir(parent).is_ok_and(|mut d| d.next().is_none());
         if !spec.system() && parent.extension().is_some_and(|e| e == "d") && empty {
@@ -409,7 +458,7 @@ pub fn install(entry: &Entry, repo: &Repo, force: bool, interactive: bool) -> Re
             if *drift {
                 backup(spec)?;
             }
-            put_file(entry, spec, &values, spec.link && repo.local())?;
+            put_file(entry, spec, &values, spec.link && repo.local() && cfg!(unix))?;
         }
         daemon_reload(entry)?;
         for (user, units) in [(true, &entry.enable), (false, &entry.enable_system)] {
@@ -482,14 +531,6 @@ pub enum Value {
     Flag(bool),
 }
 
-pub fn quote(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)) {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\"'\"'"))
-    }
-}
-
 pub fn render_command(cmd: &manifest::Command, values: &HashMap<String, Value>) -> Result<String> {
     let empty = |v: Option<&Value>| match v {
         None => true,
@@ -522,7 +563,7 @@ pub fn render_command(cmd: &manifest::Command, values: &HashMap<String, Value>) 
             Some(Value::Many(v)) => v,
             _ => return String::new(),
         };
-        let quoted = items.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ");
+        let quoted = items.iter().map(|s| sys::quote(s)).collect::<Vec<_>>().join(" ");
         match &param.option {
             Some(opt) => format!("{opt} {quoted}"),
             None => quoted,
@@ -534,7 +575,7 @@ pub fn run_command(entry: &Entry, cmd: &manifest::Command, values: &HashMap<Stri
     require_supported(entry)?;
     let line = render_command(cmd, values)?;
     say(&format!("$ {line}"));
-    let status = Command::new("sh").args(["-c", &line]).env("SLOPPY_ENTRY", &entry.dir).status()?;
+    let status = sys::shell(&line).env("SLOPPY_ENTRY", &entry.dir).status()?;
     Ok(status.code().unwrap_or(1))
 }
 
@@ -602,14 +643,17 @@ pub fn check(root: &Path) -> Result<Vec<String>> {
         for p in entry.platforms.iter().filter(|p| !PLATFORMS.contains(&p.as_str())) {
             problems.push(format!("{name}: unknown platform {p:?}"));
         }
+        if !(entry.enable.is_empty() && entry.enable_system.is_empty()) && entry.platforms.iter().any(|p| p != "linux") {
+            problems.push(format!("{name}: enable and enable_system are systemd units, so the entry can only be for linux"));
+        }
         for f in entry.files.iter().filter(|f| !f.src.exists()) {
             problems.push(format!("{name}: {} does not exist", f.rel));
         }
         let placeholder = Regex::new(r"\{(\w+)\}").unwrap();
-        let relative = Regex::new(r"(^|[\s;&|(])\./").unwrap();
+        let relative = Regex::new(r"(^|[\s;&|(])\.[/\\]").unwrap();
         for cmd in &entry.commands {
             if relative.is_match(&cmd.run) {
-                problems.push(format!("{name}: command {}: use \"$SLOPPY_ENTRY\"/ instead of ./", cmd.name));
+                problems.push(format!("{name}: command {}: use \"$SLOPPY_ENTRY\"/ (PowerShell: \"$env:SLOPPY_ENTRY\\\") instead of ./", cmd.name));
             }
             let used: Vec<&str> = placeholder.captures_iter(&cmd.run).map(|c| c.get(1).unwrap().as_str()).collect();
             for p in cmd.params.iter().filter(|p| !used.contains(&p.name.as_str())) {

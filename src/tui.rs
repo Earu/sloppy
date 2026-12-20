@@ -325,8 +325,13 @@ impl App {
         match job {
             Job::Diff(_) => {
                 let text = colored_diff(&ops::diff(&entry));
-                let pager = std::env::var("PAGER").unwrap_or_else(|_| "less -R".into());
-                if let Ok(mut child) = Command::new("sh").args(["-c", &pager]).stdin(Stdio::piped()).spawn() {
+                let pager = std::env::var("PAGER").ok().or_else(|| cfg!(unix).then(|| "less -R".to_string()));
+                let Some(pager) = pager else {
+                    print!("{text}");
+                    wait_enter();
+                    return;
+                };
+                if let Ok(mut child) = crate::sys::shell(&pager).stdin(Stdio::piped()).spawn() {
                     if let Some(mut stdin) = child.stdin.take() {
                         let _ = stdin.write_all(text.as_bytes());
                     }

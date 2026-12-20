@@ -11,11 +11,23 @@ Use this prompt:
 ```
 Install sloppy and set it up so that everything you set up on this machine gets recorded.
 
-1. Install the binary (Linux x86_64/aarch64, macOS arm64):
+1. Install git if it is missing, then the binary (x86_64 or aarch64, Linux, macOS or Windows).
+
+   Linux and macOS:
 
    mkdir -p ~/.local/bin
    curl -fsSL -o ~/.local/bin/sloppy "https://github.com/Earu/sloppy/releases/latest/download/sloppy-$(uname -m | sed s/arm64/aarch64/)-$(uname -s | sed 's/Darwin/macos/;s/Linux/linux/')"
    chmod +x ~/.local/bin/sloppy
+
+   Windows (PowerShell; entry commands are PowerShell too):
+
+   $dir = "$env:LOCALAPPDATA\Programs\sloppy"
+   New-Item -Force -ItemType Directory $dir | Out-Null
+   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "aarch64" } else { "x86_64" }
+   curl.exe -fsSL -o "$dir\sloppy.exe" "https://github.com/Earu/sloppy/releases/latest/download/sloppy-$arch-windows.exe"
+   $path = [Environment]::GetEnvironmentVariable("Path", "User")
+   if ($path -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User") }
+   $env:Path += ";$dir"
 
 2. Ask me where my sloppy repo should live and whether I already have one on a git host. Then:
 

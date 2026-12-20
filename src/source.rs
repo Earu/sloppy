@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow, bail};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{cache_dir, config_dir, expand, tilde};
@@ -100,14 +101,14 @@ pub fn resolve(opts: &Options) -> Result<Repo> {
         if !is_repo_root(&root) {
             bail!("{} is not a sloppy repo (no {MARKER})", root.display());
         }
-        return Ok(Repo { root: fs::canonicalize(root)?, origin: Origin::Local });
+        return Ok(Repo { root: crate::sys::canonical(&root)?, origin: Origin::Local });
     }
     if !opts.remote {
         if let Some(root) = find_repo() {
             return Ok(Repo { root, origin: Origin::Local });
         }
         if let Some(root) = config.repo.as_deref().map(expand).filter(|r| is_repo_root(r)) {
-            return Ok(Repo { root: fs::canonicalize(root)?, origin: Origin::Local });
+            return Ok(Repo { root: crate::sys::canonical(&root)?, origin: Origin::Local });
         }
     }
     let url = std::env::var("SLOPPY_REMOTE").ok().or(config.remote)
@@ -133,6 +134,9 @@ fn short_url(url: &str) -> String {
     let url = url.trim_end_matches('/').trim_end_matches(".git");
     let url = url.split_once("://").map_or(url, |(_, rest)| rest);
     let url = url.rsplit_once('@').map_or(url, |(_, rest)| rest);
+    if Regex::new(r"^[A-Za-z]:[/\\]").unwrap().is_match(url) {
+        return url.to_string();
+    }
     url.replacen(':', "/", 1)
 }
 
@@ -219,7 +223,7 @@ pub fn init(path: Option<PathBuf>, remote: Option<String>, git_ref: Option<Strin
             if let (Some(url), None) = (&remote, &origin) {
                 git(Some(&path), &["remote", "add", "origin", url])?;
             }
-            let path = fs::canonicalize(&path)?;
+            let path = crate::sys::canonical(&path)?;
             crate::workflow::install_hooks(&path)?;
             println!("Installed the pre-commit check (core.hooksPath = .git/sloppy-hooks, other hooks still run)");
             config.repo = Some(tilde(&path));

@@ -7,7 +7,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 pub const KINDS: [&str; 3] = ["service", "config", "script"];
-pub const PLATFORMS: [&str; 2] = ["linux", "macos"];
+pub const PLATFORMS: [&str; 3] = ["linux", "macos", "windows"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,33 +163,40 @@ impl Entry {
 }
 
 pub fn platform() -> &'static str {
-    if cfg!(target_os = "macos") { "macos" } else { "linux" }
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 pub fn tilde(path: &Path) -> String {
     let home = home();
-    match path.strip_prefix(&home) {
+    let shown = match path.strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
-    }
+    };
+    if cfg!(windows) { shown.replace('/', "\\") } else { shown }
 }
 
 pub fn expand(path: &str) -> PathBuf {
     let path = if path == "~" {
         home().display().to_string()
-    } else if let Some(rest) = path.strip_prefix("~/") {
+    } else if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows))) {
         format!("{}/{rest}", home().display())
     } else {
         path.to_string()
     };
-    let vars = Regex::new(r"\$\{(\w+)\}|\$(\w+)").unwrap();
+    let vars = Regex::new(if cfg!(windows) { r"\$\{(\w+)\}|\$(\w+)|%(\w+)%" } else { r"\$\{(\w+)\}|\$(\w+)" }).unwrap();
     let expanded = vars.replace_all(&path, |c: &regex::Captures| {
-        let name = c.get(1).or_else(|| c.get(2)).unwrap().as_str();
+        let name = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).unwrap().as_str();
         std::env::var(name).unwrap_or_else(|_| c[0].to_string())
     });
     PathBuf::from(expanded.into_owned())
@@ -286,9 +293,11 @@ pub fn load_secret_store() -> HashMap<String, String> {
 }
 
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("sloppy")
+    let windows = std::env::var_os("APPDATA").filter(|_| cfg!(windows));
+    std::env::var_os("XDG_CONFIG_HOME").or(windows).map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("sloppy")
 }
 
 pub fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".cache")).join("sloppy")
+    let windows = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows));
+    std::env::var_os("XDG_CACHE_HOME").or(windows).map(PathBuf::from).unwrap_or_else(|| home().join(".cache")).join("sloppy")
 }

@@ -1,13 +1,13 @@
 mod manifest;
 mod ops;
 mod source;
+mod sys;
 mod tui;
 mod workflow;
 
 use std::collections::HashMap;
 use std::fs;
 use std::io::IsTerminal;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 
@@ -142,7 +142,7 @@ fn colored(text: &str, state: &str) -> String {
 }
 
 fn asset_name() -> String {
-    format!("sloppy-{}-{}", std::env::consts::ARCH, manifest::platform())
+    format!("sloppy-{}-{}{}", std::env::consts::ARCH, manifest::platform(), std::env::consts::EXE_SUFFIX)
 }
 
 fn command_values(entry: &Entry, cmd: &manifest::Command, argv: &[String]) -> HashMap<String, Value> {
@@ -243,8 +243,15 @@ fn self_update() -> Result<()> {
         Err(_) => source::load_config()?.update_url.unwrap_or_else(|| UPDATE_URL.into()),
     };
     let url = format!("{}/{}", base.trim_end_matches('/'), asset_name());
-    let exe = fs::canonicalize(std::env::current_exe()?)?;
-    let staged = PathBuf::from(format!("{}.new", exe.display()));
+    let exe = if cfg!(windows) { std::env::current_exe()? } else { fs::canonicalize(std::env::current_exe()?)? };
+    let (staged, old) = if cfg!(windows) {
+        (exe.with_extension("new.exe"), exe.with_extension("old.exe"))
+    } else {
+        (PathBuf::from(format!("{}.new", exe.display())), PathBuf::new())
+    };
+    if cfg!(windows) {
+        let _ = fs::remove_file(&old);
+    }
     let result = (|| -> Result<Option<String>> {
         let output = std::process::Command::new("curl")
             .args(["-fsSL", "--retry", "2", "-o"]).arg(&staged).arg(&url)
@@ -253,7 +260,7 @@ fn self_update() -> Result<()> {
         if !output.status.success() {
             bail!("downloading {url}: {}", String::from_utf8_lossy(&output.stderr).trim());
         }
-        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+        sys::set_mode(&staged, 0o755)?;
         let output = std::process::Command::new(&staged).arg("--version").stdin(Stdio::null()).output();
         let version = output.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
         if !output.is_ok_and(|o| o.status.success()) || !version.starts_with("sloppy ") {
@@ -263,6 +270,9 @@ fn self_update() -> Result<()> {
     })();
     match result {
         Ok(Some(version)) => {
+            if cfg!(windows) {
+                fs::rename(&exe, &old)?;
+            }
             fs::rename(&staged, &exe)?;
             println!("sloppy {} -> {} ({})", env!("CARGO_PKG_VERSION"), version.trim_start_matches("sloppy "), tilde(&exe));
             Ok(())
@@ -418,9 +428,7 @@ fn real_main() -> Result<i32> {
 }
 
 fn main() -> ExitCode {
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
+    sys::default_sigpipe();
     match real_main() {
         Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
         Err(e) => {
