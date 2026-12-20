@@ -28,6 +28,8 @@ const DIM: Color = Color::Rgb(115, 70, 40);
 const RED: Color = Color::Rgb(255, 84, 56);
 const INK: Color = Color::Rgb(20, 12, 6);
 
+type PickList<'a> = (Vec<ListItem<'a>>, ListState);
+
 fn fg(color: Color) -> Style {
     Style::new().fg(color)
 }
@@ -303,12 +305,11 @@ impl App {
                 self.refilter();
             }
             terminal.draw(|f| self.draw(f))?;
-            if event::poll(Duration::from_millis(100))? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind == KeyEventKind::Press {
-                        self.key(key);
-                    }
-                }
+            if event::poll(Duration::from_millis(100))?
+                && let Event::Key(key) = event::read()?
+                && key.kind == KeyEventKind::Press
+            {
+                self.key(key);
             }
             if let Some(job) = self.pending.take() {
                 suspend(terminal, || self.execute(job))?;
@@ -680,11 +681,11 @@ impl App {
     }
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        if let Some((text, at)) = &self.message {
-            if at.elapsed() < Duration::from_secs(5) {
-                frame.render_widget(Paragraph::new(Span::styled(format!(" {text}"), fg(AMBER))), area);
-                return;
-            }
+        if let Some((text, at)) = &self.message
+            && at.elapsed() < Duration::from_secs(5)
+        {
+            frame.render_widget(Paragraph::new(Span::styled(format!(" {text}"), fg(AMBER))), area);
+            return;
         }
         let tab_label = if self.tab == Tab::Details { "readme" } else { "details" };
         let keys: Vec<(&str, &str)> = self.current_actions().into_iter().map(Act::key)
@@ -705,7 +706,7 @@ impl App {
     }
 
     fn draw_modal(&self, frame: &mut Frame, modal: &Modal) {
-        let (title, lines, list): (String, Vec<Line>, Option<(Vec<ListItem>, ListState)>) = match modal {
+        let (title, lines, list): (String, Vec<Line>, Option<PickList>) = match modal {
             Modal::Confirm { title, body, .. } => {
                 let mut lines: Vec<Line> = body.iter().map(|l| Line::from(Span::styled(l.clone(), fg(TEXT)))).collect();
                 lines.push(Line::raw(""));
@@ -718,7 +719,7 @@ impl App {
                     Span::styled(format!("{:<18}", c.name), fg(AMBER)),
                     Span::styled(c.summary.clone(), fg(TEXT)),
                 ]))).collect();
-                (format!("RUN {}", e.name), vec![], Some((items, state.clone())))
+                (format!("RUN {}", e.name), vec![], Some((items, *state)))
             }
             Modal::Params(form) => {
                 let e = &self.entries[form.entry];

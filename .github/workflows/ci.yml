@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --release -- -D warnings
+      - run: cargo build --release
+      - name: install, run and uninstall the test entry
+        shell: bash
+        run: |
+          set -e
+          s=target/release/sloppy
+          r=tests/repo
+          $s --version
+          $s --repo $r check
+          $s --repo $r list
+          $s --repo $r install hello
+          $s --repo $r info hello | grep "status: installed"
+          $s --repo $r run hello greet "a b"
+          $s --repo $r uninstall hello
+          $s --repo $r info hello | grep "status: absent"

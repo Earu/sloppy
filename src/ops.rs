@@ -622,6 +622,8 @@ pub fn readme_with_table(root: &Path, entries: &[Entry]) -> Result<String> {
 pub fn check(root: &Path) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let mut entries = Vec::new();
+    let placeholder = Regex::new(r"\{(\w+)\}").unwrap();
+    let relative = Regex::new(r"(^|[\s;&|(])\.[/\\]").unwrap();
     for dir in manifest::entry_dirs(root)? {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
         if !dir.join("README.md").exists() {
@@ -649,8 +651,6 @@ pub fn check(root: &Path) -> Result<Vec<String>> {
         for f in entry.files.iter().filter(|f| !f.src.exists()) {
             problems.push(format!("{name}: {} does not exist", f.rel));
         }
-        let placeholder = Regex::new(r"\{(\w+)\}").unwrap();
-        let relative = Regex::new(r"(^|[\s;&|(])\.[/\\]").unwrap();
         for cmd in &entry.commands {
             if relative.is_match(&cmd.run) {
                 problems.push(format!("{name}: command {}: use \"$SLOPPY_ENTRY\"/ (PowerShell: \"$env:SLOPPY_ENTRY\\\") instead of ./", cmd.name));

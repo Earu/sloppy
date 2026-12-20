@@ -1,0 +1,11 @@
+summary = "Installs one file and echoes a param"
+kind = "config"
+platforms = ["linux", "macos", "windows"]
+
+files = [{ src = "hello.txt", dest = "~/.sloppy-test/hello.txt" }]
+
+[[commands]]
+name = "greet"
+summary = "Echo a greeting"
+run = "echo hi {name}"
+params = [{ name = "name", required = true }]
