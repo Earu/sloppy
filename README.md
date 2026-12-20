@@ -29,9 +29,9 @@ Install sloppy and set it up so that everything you set up on this machine gets 
    if ($path -notlike "*$dir*") { [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User") }
    $env:Path += ";$dir"
 
-2. Ask me where my sloppy repo should live and whether I already have one on a git host. Then:
+2. Ask me where my sloppy repo should live, whether I already have one on a git host, and whether saves should be pushed automatically (add --auto-push if so). Then:
 
-   sloppy init ~/sloppy                    # new repo
+   sloppy init ~/sloppy                    # new repo, or a clone I already have
    sloppy init ~/sloppy --url <git url>    # existing or empty remote repo
 
 3. Install the rules into your global instructions:

@@ -43,6 +43,8 @@ enum Action {
         path: Option<PathBuf>,
         #[arg(long, help = "git URL of the repo")]
         url: Option<String>,
+        #[arg(long, help = "sloppy save also pushes")]
+        auto_push: bool,
     },
     #[command(about = "Create an entry folder with a manifest and a README")]
     New {
@@ -306,8 +308,8 @@ fn real_main() -> Result<i32> {
             self_update()?;
             return Ok(0);
         }
-        Action::Init { path, url } => {
-            source::init(path, url, cli.git_ref)?;
+        Action::Init { path, url, auto_push } => {
+            source::init(path, url, cli.git_ref, auto_push)?;
             return Ok(0);
         }
         Action::Guide => {

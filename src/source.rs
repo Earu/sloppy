@@ -195,7 +195,10 @@ fn empty(dir: &Path) -> bool {
     fs::read_dir(dir).map(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == ".git"))).unwrap_or(true)
 }
 
-pub fn init(path: Option<PathBuf>, remote: Option<String>, git_ref: Option<String>) -> Result<()> {
+pub fn init(path: Option<PathBuf>, remote: Option<String>, git_ref: Option<String>, auto_push: bool) -> Result<()> {
+    if auto_push && path.is_none() {
+        bail!("--auto-push needs a folder: saving only works on a local repo");
+    }
     let mut config = load_config()?;
     match path {
         Some(path) => {
@@ -239,6 +242,9 @@ pub fn init(path: Option<PathBuf>, remote: Option<String>, git_ref: Option<Strin
     }
     if git_ref.is_some() {
         config.git_ref = git_ref;
+    }
+    if auto_push {
+        config.auto_push = Some(true);
     }
     save_config(&config)?;
     println!("Wrote {}", tilde(&config_path()));
