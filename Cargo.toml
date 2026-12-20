@@ -1,0 +1,23 @@
+[package]
+name = "sloppy"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "string"] }
+libc = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false }
+ratatui = "0.30"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+shlex = "1"
+similar = "2"
+toml = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
