@@ -21,7 +21,7 @@ use source::Repo;
 const UPDATE_URL: &str = "https://github.com/Earu/sloppy/releases/latest/download";
 
 #[derive(Parser)]
-#[command(name = "sloppy", version, about = "Install, remove and run the entries of a sloppy repo")]
+#[command(name = "sloppy", version, about = "Record what coding agents set up on your machines, then install, remove and run it")]
 struct Cli {
     #[arg(long, global = true, help = "use this repo instead of the one found from the current directory or the config")]
     repo: Option<PathBuf>,

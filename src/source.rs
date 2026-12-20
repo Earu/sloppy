@@ -180,7 +180,7 @@ fn scaffold(dir: &Path) -> Result<()> {
     let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "sloppy".into());
     fs::write(dir.join(MARKER), "version = 1\n")?;
     let readme = format!(
-        "# {name}\n\nThe services, configs and scripts set up on my machines, managed with sloppy. One folder per entry, each with a `manifest.toml` and a `README.md`.\n\n<!-- entries:start -->\n{}\n<!-- entries:end -->\n",
+        "# {name}\n\nThe services, configs and scripts my coding agents set up on my machines, recorded with sloppy. One folder per entry, each with a `manifest.toml` and a `README.md`.\n\n<!-- entries:start -->\n{}\n<!-- entries:end -->\n",
         crate::ops::readme_table(&[]),
     );
     fs::write(dir.join("README.md"), readme)?;
